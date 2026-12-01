@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var quotaAlerts = QuotaAlertTracker()
     private var pollingTask: Task<Void, Never>?
     private var positionTrackingTask: Task<Void, Never>?
+    private var usageRefreshLoopTask: Task<Void, Never>?
     private var usageSnapshotTask: Task<Void, Never>?
     private var workspaceActivationObserver: NSObjectProtocol?
     private var screenParametersObserver: NSObjectProtocol?
@@ -46,12 +47,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self?.loadUsageSnapshotIfNeeded(forceRefresh: true)
             self?.refreshDeepSeekAccount()
         }
-        Task { [weak self] in
-            guard let self,
-                  await usageSnapshotLoader.needsRefreshForCurrentDay() else {
-                return
-            }
-            loadUsageSnapshotIfNeeded()
+        usageRefreshLoopTask = Task { [weak self] in
+            await self?.runUsageRefreshLoop()
         }
         viewModel.onQuestionAnswer = { [weak self] request, answers in
             guard let self else { throw CodexLocalError.unavailable }
@@ -94,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         quotaTask?.cancel()
         deepSeekAccountTask?.cancel()
         quotaRefreshTask?.cancel()
+        usageRefreshLoopTask?.cancel()
         usageSnapshotTask?.cancel()
         positionTrackingTask?.cancel()
         if let workspaceActivationObserver {
@@ -199,6 +197,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let self else { return }
             defer { deepSeekAccountTask = nil }
             viewModel.deepSeekAccount = await deepSeekAccountClient.refresh()
+        }
+    }
+
+    private func runUsageRefreshLoop() async {
+        while !Task.isCancelled {
+            let delay = await usageSnapshotLoader.timeUntilNextRefresh()
+            guard !Task.isCancelled else { return }
+            if delay > 0 {
+                do {
+                    try await Task.sleep(for: .seconds(delay))
+                } catch {
+                    return
+                }
+            } else {
+                loadUsageSnapshotIfNeeded()
+                await usageSnapshotTask?.value
+            }
         }
     }
 
