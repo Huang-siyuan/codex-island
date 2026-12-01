@@ -9,7 +9,7 @@ public actor UsageSnapshotLoader {
 
     public init(
         reader: LocalUsageSnapshotReader = LocalUsageSnapshotReader(),
-        refreshInterval: TimeInterval = 1_800,
+        refreshInterval: TimeInterval = 3_600,
         cacheURL: URL? = nil
     ) {
         self.reader = reader
@@ -33,23 +33,23 @@ public actor UsageSnapshotLoader {
         cachedSnapshot
     }
 
-    public func needsRefreshForCurrentDay(
+    public func timeUntilNextRefresh(
         now: Date = Date(),
         calendar: Calendar = .autoupdatingCurrent
-    ) -> Bool {
-        guard let lastRefreshAt else {
-            return true
+    ) -> TimeInterval {
+        guard let lastRefreshAt, lastRefreshAt <= now,
+              let day = calendar.dateInterval(of: .day, for: lastRefreshAt) else {
+            return 0
         }
-        return !calendar.isDate(lastRefreshAt, inSameDayAs: now)
+        // The dashboard's "Today" also expires at local midnight.
+        let deadline = min(lastRefreshAt.addingTimeInterval(refreshInterval), day.end)
+        return max(0, deadline.timeIntervalSince(now))
     }
 
     public func snapshot(forceRefresh: Bool = false, now: Date = Date()) -> LocalUsageSnapshot {
         // Manual refresh bypasses the snapshot's age gate, but keeps the reader's
         // per-file cache so unchanged transcripts are not parsed again.
-        if !forceRefresh,
-           let cachedSnapshot,
-           let lastRefreshAt,
-           now.timeIntervalSince(lastRefreshAt) < refreshInterval {
+        if !forceRefresh, let cachedSnapshot, timeUntilNextRefresh(now: now) > 0 {
             return cachedSnapshot
         }
 

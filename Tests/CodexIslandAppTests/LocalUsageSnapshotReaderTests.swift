@@ -3,21 +3,54 @@ import Testing
 @testable import CodexIslandCore
 
 @Test
-func usageSnapshotLoaderDetectsDayRollover() async throws {
-    let cacheURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString)
-        .appendingPathComponent("usage-snapshot.json")
-    try FileManager.default.createDirectory(
-        at: cacheURL.deletingLastPathComponent(),
-        withIntermediateDirectories: true
-    )
-    let previousDay = fixedNow(dayKey: "2026-08-18")
-    let snapshot = LocalUsageSnapshot.empty(days: 30, now: previousDay)
+func usageSnapshotLoaderRefreshesAtMidnightEvenWithinAnHour() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let cacheURL = root.appendingPathComponent("usage-snapshot.json")
+    let midnight = Calendar.autoupdatingCurrent.startOfDay(for: fixedNow(dayKey: "2026-08-19"))
+    let previousDay = midnight.addingTimeInterval(-60)
+    let snapshot = LocalUsageSnapshot.empty(now: previousDay)
     try JSONEncoder().encode(snapshot).write(to: cacheURL)
-    let loader = UsageSnapshotLoader(cacheURL: cacheURL)
+    let reader = LocalUsageSnapshotReader(sessionsRoots: [], now: { midnight })
+    let loader = UsageSnapshotLoader(reader: reader, cacheURL: cacheURL)
 
-    #expect(await !loader.needsRefreshForCurrentDay(now: previousDay))
-    #expect(await loader.needsRefreshForCurrentDay(now: fixedNow(dayKey: "2026-08-19")))
+    #expect(await loader.timeUntilNextRefresh(now: previousDay) == 60)
+    #expect(await loader.timeUntilNextRefresh(now: midnight) == 0)
+    let refreshed = await loader.snapshot(now: midnight)
+    #expect(refreshed.updatedAt == midnight)
+    #expect(refreshed.days.last?.dayKey != snapshot.days.last?.dayKey)
+}
+
+@Test
+func usageSnapshotLoaderResumesHourlyRefreshFromPersistedSnapshot() async throws {
+    let root = try makeSessionsRoot(dayKey: "2026-08-08", fileName: "usage.jsonl", lines: [])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let noon = try #require(Calendar.autoupdatingCurrent.date(
+        from: DateComponents(year: 2026, month: 8, day: 8, hour: 12)
+    ))
+    let cacheURL = root.appendingPathComponent("usage-snapshot.json")
+    let reader = LocalUsageSnapshotReader(sessionsRoots: [root], now: { noon })
+    let loader = UsageSnapshotLoader(reader: reader, cacheURL: cacheURL)
+    #expect(await loader.timeUntilNextRefresh(now: noon) == 0)
+    let initial = await loader.snapshot(now: noon)
+    #expect(initial.totals.last30DaysTokens == 0)
+
+    let file = directoryURL(for: "2026-08-08", under: root).appendingPathComponent("usage.jsonl")
+    let timestamp = Int(noon.timeIntervalSince1970)
+    let request = #"{"type":"token_usage_record","timestamp":\#(timestamp),"payload":{"response_id":"new","usage":{"input_tokens":30,"output_tokens":3}}}"#
+    try request.write(to: file, atomically: true, encoding: .utf8)
+
+    let due = noon.addingTimeInterval(3_600)
+    let reloadedReader = LocalUsageSnapshotReader(sessionsRoots: [root], now: { due })
+    let reloaded = UsageSnapshotLoader(reader: reloadedReader, cacheURL: cacheURL)
+    #expect(await reloaded.timeUntilNextRefresh(now: noon.addingTimeInterval(900)) == 2_700)
+    #expect(await reloaded.snapshot(now: due.addingTimeInterval(-1)) == initial)
+    #expect(await reloaded.timeUntilNextRefresh(now: due) == 0)
+    let refreshed = await reloaded.snapshot(now: due)
+    #expect(refreshed.updatedAt == due)
+    #expect(refreshed.totals.last30DaysTokens == 33)
+    #expect(await reloaded.timeUntilNextRefresh(now: due) == 3_600)
 }
 
 @Test(arguments: [Int?.none, 1, 2])
@@ -42,7 +75,7 @@ func usageSnapshotLoaderRebuildsOldAccountingCache(schemaVersion: Int?) async th
     let loader = UsageSnapshotLoader(reader: reader, cacheURL: cacheURL)
 
     #expect(await loader.cached() == nil)
-    #expect(await loader.needsRefreshForCurrentDay(now: now))
+    #expect(await loader.timeUntilNextRefresh(now: now) == 0)
     let refreshed = await loader.snapshot(now: now)
     #expect(refreshed.schemaVersion == LocalUsageSnapshot.currentSchemaVersion)
     #expect(refreshed.totals.last30DaysTokens == 110)
@@ -51,7 +84,7 @@ func usageSnapshotLoaderRebuildsOldAccountingCache(schemaVersion: Int?) async th
     let reloadedReader = LocalUsageSnapshotReader(sessionsRoots: [root], savedWorkspaceRoots: [], now: { now })
     let reloaded = UsageSnapshotLoader(reader: reloadedReader, cacheURL: cacheURL)
     #expect(await reloaded.cached() == refreshed)
-    #expect(await !reloaded.needsRefreshForCurrentDay(now: now))
+    #expect(await reloaded.timeUntilNextRefresh(now: now) > 0)
     #expect(await reloaded.snapshot(now: now) == refreshed)
 }
 
