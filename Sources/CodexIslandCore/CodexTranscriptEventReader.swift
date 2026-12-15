@@ -55,6 +55,10 @@ final class CodexTranscriptEventReader {
                     lifecycle = event
                 }
             case .userReply(let event):
+                // Codex also writes inherited side-chat context with role "user".
+                // A message can resume a turn, but cannot start one or reopen a terminal turn.
+                guard !requests.isEmpty || lifecycle?.kind == .responseCreated ||
+                        lifecycle?.kind == .responseInProgress else { return }
                 requests.removeAll()
                 lifecycle = event
             }

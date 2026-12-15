@@ -718,3 +718,34 @@ func sideChatTracksLatestTurnWithoutReplayingHistoryOrPromotingItToMain() throws
     #expect(next.highlightUntil == nil)
     #expect(try currentSide(after: lifecycleLine("turn_aborted", second: 8)).status == .stopped)
 }
+
+@Test
+func sideChatBoundaryDoesNotStartATaskOrReopenAFinishedTurn() throws {
+    let fixture = try CompletionFixture()
+    defer { fixture.remove() }
+    let file = fixture.root.appendingPathComponent("empty-side.jsonl")
+    try fixture.execute("""
+        alter table threads add column attached_thread_parent_id text;
+        insert into threads (id, title, source, updated_at, first_user_message, rollout_path, archived, attached_thread_parent_id)
+        values ('side', 'Parent title', 'vscode', 1, '', '\(file.path)', 0, 'thread-1')
+        """, at: fixture.state)
+    let boundary = try messageRecord(role: "user", second: 1, text: "Side conversation boundary.")
+    try (boundary + lifecycleLine("thread_settings_applied", second: 2))
+        .write(to: file, atomically: true, encoding: .utf8)
+    let provider = fixture.provider()
+    func statuses(_ provider: CodexSessionProvider) throws -> [SideChat.Status] {
+        let result = try provider.poll()
+        let root = try #require(result.threadSnapshots.first)
+        return root.sideChats.map(\.status)
+    }
+    #expect(try statuses(provider) == [])
+    let handle = try FileHandle(forWritingTo: file)
+    defer { try? handle.close() }
+    try handle.seekToEnd()
+    try handle.write(contentsOf: Data(lifecycleLine("task_started", second: 3).utf8))
+    #expect(try statuses(provider) == [.running])
+    try handle.write(contentsOf: Data(lifecycleLine("task_complete", second: 4).utf8))
+    try handle.write(contentsOf: Data(messageRecord(role: "user", second: 5, text: "Context").utf8))
+    #expect(try statuses(provider) == [.completed])
+    #expect(try statuses(fixture.provider()) == [.completed])
+}

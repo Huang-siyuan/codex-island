@@ -99,9 +99,19 @@ public final class CodexSessionProvider: SessionProvider {
         var sidesByParent: [String: [SideChat]] = [:]
         for side in family {
             guard let parent = side.mainThreadID else { continue }
-            // Only the latest turn determines status. Missing transcripts remain navigable.
-            let event = side.rolloutPath.flatMap {
-                try? transcriptReader.latestEvent(at: URL(fileURLWithPath: $0), threadID: side.threadID)
+            let event: CodexLogEvent?
+            if let path = side.rolloutPath {
+                do {
+                    event = try transcriptReader.latestEvent(at: URL(fileURLWithPath: path), threadID: side.threadID)
+                    // A new side chat can inherit the parent's title before the first prompt.
+                    // Keep monitoring its file so task_started makes it visible immediately.
+                    if event == nil, (side.firstUserMessage ?? "").isEmpty { continue }
+                } catch {
+                    // An unreadable transcript is not evidence of an empty side chat.
+                    event = nil
+                }
+            } else {
+                event = nil
             }
             sidesByParent[parent, default: []].append(
                 SideChat(thread: side, event: event, monitoringStartedAt: monitoringStartedAt)
