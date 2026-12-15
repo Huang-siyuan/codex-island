@@ -4,11 +4,16 @@ import Foundation
 /// Read-only adapter for the desktop app's versioned unread state, scoped to this
 /// account and the ordinary local execution host. Unknown schemas stay unknown.
 public final class CodexUnreadStateReader {
+    struct UnreadState {
+        let roots: Set<String>
+        let sides: Set<String>
+    }
+
     private let globalStateURL: URL
     private let authURL: URL
     private let databaseURL: URL
     private var lastVersion: DataSourceVersion?
-    private var cachedThreadIDs: Set<String>?
+    private var cachedState: UnreadState?
 
     public init(environment: AppEnvironment = .default) {
         globalStateURL = environment.codexHome.appendingPathComponent(".codex-global-state.json")
@@ -21,32 +26,40 @@ public final class CodexUnreadStateReader {
     }
 
     public func readThreadIDs() -> Set<String>? {
+        readState()?.roots
+    }
+
+    func readState() -> UnreadState? {
         let version = DataSourceVersion.capture(files: [
             globalStateURL, authURL, databaseURL,
             URL(fileURLWithPath: databaseURL.path + "-wal"),
         ])
         if version == lastVersion {
-            return cachedThreadIDs
+            return cachedState
         }
         // Do not retain unread IDs from another account, or treat a failed read as empty.
-        cachedThreadIDs = try? loadThreadIDs()
+        cachedState = try? loadState()
         lastVersion = version
-        return cachedThreadIDs
+        return cachedState
     }
 
-    private func loadThreadIDs() throws -> Set<String>? {
+    private func loadState() throws -> UnreadState? {
         let stateData = try Data(contentsOf: globalStateURL)
         let authData = try Data(contentsOf: authURL)
         guard let unreadIDs = try Self.unreadThreadIDs(stateData: stateData, authData: authData),
               FileManager.default.fileExists(atPath: databaseURL.path) else {
             return nil
         }
-        guard !unreadIDs.isEmpty else { return [] }
+        guard !unreadIDs.isEmpty else { return UnreadState(roots: [], sides: []) }
         let prefix = try CodexThreadHierarchy.queryPrefix(databaseURL: databaseURL)
         let threads: [LocalThread] = try SQLiteShell().query(
             databaseURL: databaseURL, query: "\(prefix) select id, root_id from family"
         )
-        return Set(threads.filter { unreadIDs.contains($0.id) }.map(\.root_id))
+        let unread = threads.filter { unreadIDs.contains($0.id) }
+        return UnreadState(
+            roots: Set(unread.map(\.root_id)),
+            sides: Set(unread.filter { $0.id != $0.root_id }.map(\.id))
+        )
     }
 
     static func unreadThreadIDs(stateData: Data, authData: Data) throws -> Set<String>? {

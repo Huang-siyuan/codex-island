@@ -31,6 +31,20 @@ public enum InterfaceLanguage: String, CaseIterable, Sendable {
         }
     }
 
+    public func relativeAgeText(for date: Date) -> String {
+        let seconds = max(0, Int(Date().timeIntervalSince(date)))
+        if seconds < 60 {
+            return text("now", "刚刚")
+        }
+        if seconds < 3600 {
+            return text("\(seconds / 60)m", "\(seconds / 60)分钟前")
+        }
+        if seconds < 86_400 {
+            return text("\(seconds / 3_600)h", "\(seconds / 3_600)小时前")
+        }
+        return text("\(seconds / 86_400)d", "\(seconds / 86_400)天前")
+    }
+
     public func statusText(for statusText: String) -> String {
         switch statusText {
         case "Starting":

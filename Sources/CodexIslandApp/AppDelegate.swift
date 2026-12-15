@@ -118,6 +118,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 viewModel.unreadCodexThreadIDs = result.unreadCodexThreadIDs
             }
 
+            if viewModel.unreadSideChatIDs != result.unreadSideChatIDs {
+                viewModel.unreadSideChatIDs = result.unreadSideChatIDs
+            }
+
             if let request = result.userInputNotification {
                 if !(await shouldSilence(provider: request.provider, threadID: request.threadID)) {
                     notificationManager.notifyUserInputRequested()

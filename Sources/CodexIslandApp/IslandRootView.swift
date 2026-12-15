@@ -14,6 +14,7 @@ struct IslandRootView: View {
     private let detailHideAnimation = Animation.easeOut(duration: 0.18)
 
     @State private var expandedContentHeight: CGFloat = 400
+    @State private var sideChatParentID: SessionPreview.ID?
     @State private var isExpanded = false
     @State private var showsExpandedContent = false
     @State private var detailRevealTask: Task<Void, Never>?
@@ -40,9 +41,23 @@ struct IslandRootView: View {
             }
     }
 
+    private var sideChatParent: SessionPreview? {
+        guard panelState.selectedExpandedTab == .sessions, let sideChatParentID else { return nil }
+        return viewModel.sessionPreviews.first { $0.id == sideChatParentID && !$0.sideChats.isEmpty }
+    }
+
     private var islandCard: some View {
         VStack(alignment: .leading, spacing: isExpanded ? 16 : 0) {
-            if isExpanded {
+            if isExpanded, let parent = sideChatParent {
+                SideChatList(
+                    parentTitle: parent.title,
+                    overview: SideChatOverview(chats: parent.sideChats, unreadIDs: viewModel.unreadSideChatIDs),
+                    language: language,
+                    minimumListHeight: visibleContentHeight,
+                    back: { sideChatParentID = nil },
+                    open: viewModel.openSideChat
+                )
+            } else if isExpanded {
                 expandedHeader
                     .transition(
                         .asymmetric(
@@ -55,7 +70,7 @@ struct IslandRootView: View {
                     .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
             }
 
-            if isExpanded, showsExpandedContent {
+            if isExpanded, showsExpandedContent, sideChatParent == nil {
                 expandedContent
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
@@ -90,6 +105,9 @@ struct IslandRootView: View {
         .onDisappear {
             detailRevealTask?.cancel()
         }
+        .onChange(of: sideChatParent?.id) { _, id in
+            if id == nil { sideChatParentID = nil }
+        }
         .onChange(of: panelState.selectedExpandedTab) { _, tab in
             if tab != .sessions { viewModel.activeQuestionID = nil }
         }
@@ -103,6 +121,7 @@ struct IslandRootView: View {
                 .accessibilityHidden(true)
 
             Text(compactStatusText)
+                .accessibilityLabel(compactDescription)
                 .font(.system(size: IslandStatusPresentation.compactFontSize, weight: .semibold))
                 .lineLimit(1)
 
@@ -127,7 +146,7 @@ struct IslandRootView: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .help(unreadAccessibilityLabel)
+        .help(compactDescription + " · " + unreadAccessibilityLabel)
         .frame(maxWidth: .infinity, alignment: .center)
         .offset(y: compactTopAttachmentOverlap / 2)
     }
@@ -167,6 +186,10 @@ struct IslandRootView: View {
         }
     }
 
+    private var visibleContentHeight: CGFloat {
+        min(expandedContentHeight, max(240, (NSScreen.screens.map { $0.visibleFrame.height }.min() ?? 800) - 160))
+    }
+
     private var expandedContent: some View {
         IslandPanelScrollView {
             VStack(alignment: .leading, spacing: 14) {
@@ -192,7 +215,7 @@ struct IslandRootView: View {
                 }
             }
         }
-        .frame(height: min(expandedContentHeight, max(240, (NSScreen.screens.map { $0.visibleFrame.height }.min() ?? 800) - 160)))
+        .frame(height: visibleContentHeight)
     }
 
     private var sessionsContent: some View {
@@ -293,10 +316,10 @@ struct IslandRootView: View {
     }
 
     func sessionPreviewCard(_ preview: SessionPreview) -> some View {
-        Button {
-            viewModel.openSession(preview)
-        } label: {
-            VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                viewModel.openSession(preview)
+            } label: {
                 HStack(alignment: .top, spacing: 10) {
                     Circle()
                         .fill(statusColor(for: preview.statusText))
@@ -320,15 +343,8 @@ struct IslandRootView: View {
                                     text: language.statusText(for: preview.statusText),
                                     color: statusColor(for: preview.statusText).opacity(0.2)
                                 )
-                                badge(text: relativeAgeText(for: preview.updatedAt), color: IslandPalette.surface)
+                                badge(text: language.relativeAgeText(for: preview.updatedAt), color: IslandPalette.surface)
                             }
-                        }
-
-                        ForEach(preview.sideChatCompletions) { completion in
-                            Text(language.text("Side chat completed: \(completion.title)", "侧聊已完成：\(completion.title)"))
-                                .font(IslandTypography.caption)
-                                .foregroundStyle(IslandPalette.subtitle)
-                                .lineLimit(2)
                         }
 
                         if let userPreview = preview.userPreview, !userPreview.isEmpty {
@@ -347,13 +363,26 @@ struct IslandRootView: View {
                         }
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(IslandLayout.cardPadding)
-            .modifier(IslandSurface(emphasized: preview.isPrimary))
+            .buttonStyle(.plain)
+
+            if !preview.sideChats.isEmpty {
+                SideChatSummary(
+                    overview: SideChatOverview(chats: preview.sideChats, unreadIDs: viewModel.unreadSideChatIDs),
+                    language: language,
+                    showList: {
+                        viewModel.activeQuestionID = nil
+                        sideChatParentID = preview.id
+                    },
+                    open: viewModel.openSideChat
+                )
+                .padding(.leading, 19)
+            }
         }
-        .buttonStyle(.plain)
-        .contentShape(RoundedRectangle(cornerRadius: IslandLayout.cardRadius, style: .continuous))
+        .padding(IslandLayout.cardPadding)
+        .modifier(IslandSurface(emphasized: preview.isPrimary))
     }
 
     private var emptyState: some View {
@@ -413,7 +442,23 @@ struct IslandRootView: View {
     }
 
     private var compactStatusText: String {
-        IslandStatusPresentation.compactLabelText(for: viewModel.statusText, language: language)
+        let status = IslandStatusPresentation.compactLabelText(for: viewModel.statusText, language: language)
+        let chats = viewModel.primarySideChats
+        guard !chats.isEmpty else { return status }
+        let title = viewModel.threadTitle.count > 16 ? String(viewModel.threadTitle.prefix(16)) + "…" : viewModel.threadTitle
+        let running = chats.count { $0.status == .running }
+        return status + " · " + title + language.text(" · Side chats ", " · 侧聊 ") + "\(running)/\(chats.count)"
+    }
+
+    private var compactDescription: String {
+        let chats = viewModel.primarySideChats
+        guard !chats.isEmpty else { return compactStatusText }
+        let running = chats.count { $0.status == .running }
+        let waiting = chats.count { $0.status == .waiting }
+        return language.statusText(for: viewModel.statusText) + " · " + viewModel.threadTitle + language.text(
+            " · \(running) of \(chats.count) side chats running, \(waiting) need input",
+            " · 共 \(chats.count) 个侧聊，\(running) 个运行中，\(waiting) 个等待输入"
+        )
     }
 
     private var compactVisibleHeight: CGFloat {
@@ -431,7 +476,7 @@ struct IslandRootView: View {
     private var compactShellWidth: CGFloat {
         max(
             IslandStatusPresentation.compactWidth(
-                statusText: viewModel.statusText, unreadCount: viewModel.unreadCodexThreadCount, language: language
+                label: compactStatusText, unreadCount: viewModel.unreadCodexThreadCount, language: language
             ),
             ceil(panelState.compactBarWidth)
         )
@@ -477,20 +522,6 @@ struct IslandRootView: View {
         default:
             return IslandPalette.passive
         }
-    }
-
-    private func relativeAgeText(for date: Date) -> String {
-        let seconds = max(0, Int(Date().timeIntervalSince(date)))
-        if seconds < 60 {
-            return language.text("now", "刚刚")
-        }
-        if seconds < 3600 {
-            return language.text("\(seconds / 60)m", "\(seconds / 60)分钟前")
-        }
-        if seconds < 86_400 {
-            return language.text("\(seconds / 3_600)h", "\(seconds / 3_600)小时前")
-        }
-        return language.text("\(seconds / 86_400)d", "\(seconds / 86_400)天前")
     }
 
     private var language: InterfaceLanguage {
@@ -592,6 +623,7 @@ struct IslandRootView: View {
         detailRevealTask?.cancel()
         detailRevealTask = nil
         withAnimation(shellCollapseAnimation) {
+            sideChatParentID = nil
             showsExpandedContent = false
             isExpanded = false
         }

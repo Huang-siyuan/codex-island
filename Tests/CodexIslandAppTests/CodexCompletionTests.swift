@@ -632,7 +632,7 @@ func codexDiagnosticCompletionStillWaitsForQuietTime() async throws {
 }
 
 @Test
-func sideChatCompletionsAppearOnTheRunningMainThreadWhileAgentsStaySilent() throws {
+func sideChatsAppearOnTheRunningMainThreadWhileAgentsStaySilent() throws {
     let fixture = try CompletionFixture()
     defer { fixture.remove() }
     try fixture.execute("""
@@ -661,10 +661,60 @@ func sideChatCompletionsAppearOnTheRunningMainThreadWhileAgentsStaySilent() thro
         coordinator.apply(threadSnapshots: result.threadSnapshots)
         coordinator.apply(logEvents: result.logEvents)
         let card = try #require(coordinator.currentSnapshot.sessionPreviews.first)
-        #expect(card.sideChatCompletions.map(\.title) == ["nested", "side"])
+        #expect(card.sideChats.map(\.title) == ["nested", "side"])
         #expect(card.navigationTarget == .codex(threadID: "thread-1"))
         #expect(card.statusText == "Running")
         #expect(coordinator.pendingCompletion == nil)
         #expect(coordinator.pendingUserInput == nil)
     }
+}
+
+@Test
+func sideChatTracksLatestTurnWithoutReplayingHistoryOrPromotingItToMain() throws {
+    let fixture = try CompletionFixture()
+    defer { fixture.remove() }
+    let file = fixture.root.appendingPathComponent("side.jsonl")
+    try fixture.execute("""
+        alter table threads add column attached_thread_parent_id text;
+        insert into threads (id, title, source, updated_at, archived, rollout_path, attached_thread_parent_id)
+        values ('side', 'Review', 'vscode', 1, 0, '\(file.path)', 'thread-1'),
+               ('missing', 'Missing', 'vscode', 1, 0, null, 'thread-1');
+        """, at: fixture.state)
+    try lifecycleLine("task_complete", second: 1).write(to: file, atomically: true, encoding: .utf8)
+    let provider = fixture.provider(startedAt: fixture.start.addingTimeInterval(2))
+    let coordinator = SessionCoordinator()
+    func currentSide(after text: String = "") throws -> SideChat {
+        if !text.isEmpty {
+            let handle = try FileHandle(forWritingTo: file)
+            defer { try? handle.close() }
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(text.utf8))
+        }
+        let result = try provider.poll()
+        coordinator.apply(threadSnapshots: result.threadSnapshots)
+        coordinator.apply(logEvents: result.logEvents)
+        let snapshot = coordinator.currentSnapshot
+        #expect(snapshot.primaryThreadID == "thread-1")
+        #expect(snapshot.primarySideChats.count == 2)
+        #expect(snapshot.primarySideChats.last?.status == .unknown)
+        #expect(coordinator.pendingUserInput == nil)
+        #expect(coordinator.pendingCompletion == nil)
+        return try #require(snapshot.primarySideChats.first)
+    }
+    let historical = try currentSide()
+    #expect(historical.status == .completed)
+    #expect(historical.highlightUntil == nil)
+    #expect(historical.navigationTarget == .codex(threadID: "side"))
+    #expect(try currentSide(after: lifecycleLine("task_started", second: 3)).status == .running)
+    let request = try inputRecord(type: "function_call", second: 4, callID: "ask", name: "request_user_input")
+    #expect(try currentSide(after: request).status == .waiting)
+    let reply = try inputRecord(type: "function_call_output", second: 5, callID: "ask", output: "yes")
+    #expect(try currentSide(after: reply).status == .running)
+    let completion = try currentSide(after: lifecycleLine("task_complete", second: 6))
+    #expect(completion.status == .completed)
+    #expect(completion.highlightUntil == completion.timestamp.addingTimeInterval(30))
+    let next = try currentSide(after: lifecycleLine("task_started", second: 7))
+    #expect(next.status == .running)
+    #expect(next.highlightUntil == nil)
+    #expect(try currentSide(after: lifecycleLine("turn_aborted", second: 8)).status == .stopped)
 }

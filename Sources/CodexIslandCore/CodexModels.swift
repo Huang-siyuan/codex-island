@@ -45,12 +45,6 @@ public struct SessionIndexEntry: Sendable, Equatable {
     }
 }
 
-public struct SideChatCompletion: Identifiable, Equatable, Sendable {
-    public let id: String
-    public let title: String
-    public let timestamp: Date
-}
-
 public struct ThreadSnapshot: Sendable, Equatable {
     public let provider: ProviderKind
     public let threadID: String
@@ -59,7 +53,7 @@ public struct ThreadSnapshot: Sendable, Equatable {
     public let cwd: String?
     public let updatedAt: Date
     public let firstUserMessage: String?
-    public internal(set) var sideChatCompletions: [SideChatCompletion] = []
+    public internal(set) var sideChats: [SideChat] = []
     public let mainThreadID: String?
     public let rolloutPath: String?
 
@@ -210,7 +204,7 @@ public struct SessionPreview: Sendable, Equatable, Identifiable {
     public let assistantPreview: String?
     public let latestToolSummary: String?
     public let updatedAt: Date
-    public let sideChatCompletions: [SideChatCompletion]
+    public let sideChats: [SideChat]
     public let isPrimary: Bool
     public let navigationTarget: SessionNavigationTarget
 
@@ -225,7 +219,7 @@ public struct SessionPreview: Sendable, Equatable, Identifiable {
         latestToolSummary: String?,
         updatedAt: Date,
         isPrimary: Bool,
-        sideChatCompletions: [SideChatCompletion] = [],
+        sideChats: [SideChat] = [],
         navigationTarget: SessionNavigationTarget? = nil
     ) {
         self.id = SessionIdentity.key(provider: provider, threadID: threadID)
@@ -238,7 +232,7 @@ public struct SessionPreview: Sendable, Equatable, Identifiable {
         self.assistantPreview = assistantPreview
         self.latestToolSummary = latestToolSummary
         self.updatedAt = updatedAt
-        self.sideChatCompletions = sideChatCompletions
+        self.sideChats = sideChats
         self.isPrimary = isPrimary
         self.navigationTarget = navigationTarget ?? {
             switch provider {
@@ -257,6 +251,7 @@ public struct SessionPreview: Sendable, Equatable, Identifiable {
 
 public struct IslandSnapshot: Sendable, Equatable {
     public let activeProvider: ProviderKind?
+    public let primarySideChats: [SideChat]
     public let primaryThreadID: String?
     public let threadTitle: String
     public let statusText: String
@@ -269,6 +264,7 @@ public struct IslandSnapshot: Sendable, Equatable {
     public init(
         activeProvider: ProviderKind? = nil,
         primaryThreadID: String?,
+        primarySideChats: [SideChat] = [],
         threadTitle: String,
         statusText: String,
         latestToolSummary: String?,
@@ -279,6 +275,7 @@ public struct IslandSnapshot: Sendable, Equatable {
     ) {
         self.activeProvider = activeProvider
         self.primaryThreadID = primaryThreadID
+        self.primarySideChats = primarySideChats
         self.threadTitle = threadTitle
         self.statusText = statusText
         self.latestToolSummary = latestToolSummary
