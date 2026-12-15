@@ -58,6 +58,8 @@ final class IslandViewModel: ObservableObject {
     @Published var latestToolSummary: String?
     @Published var sourceLabel: String = "AI Tools"
     @Published var activeSessionCount: Int = 0
+    @Published var primarySideChats: [SideChat] = []
+    @Published var unreadSideChatIDs: Set<String>?
     @Published var unreadCodexThreadIDs: Set<String>?
     var unreadCodexThreadCount: Int? { unreadCodexThreadIDs?.count }
     @Published var sessionPreviews: [SessionPreview] = []
@@ -109,6 +111,9 @@ final class IslandViewModel: ObservableObject {
         }
         if activeSessionCount != snapshot.activeSessionCount {
             activeSessionCount = snapshot.activeSessionCount
+        }
+        if primarySideChats != snapshot.primarySideChats {
+            primarySideChats = snapshot.primarySideChats
         }
         if sessionPreviews != snapshot.sessionPreviews {
             sessionPreviews = snapshot.sessionPreviews
@@ -179,6 +184,10 @@ final class IslandViewModel: ObservableObject {
 
     func openSession(_ preview: SessionPreview) {
         _ = focusRouter.activateSession(preview.navigationTarget)
+    }
+
+    func openSideChat(_ chat: SideChat) {
+        focusRouter.activateSession(chat.navigationTarget)
     }
 
     func setSoundEnabled(_ enabled: Bool) {

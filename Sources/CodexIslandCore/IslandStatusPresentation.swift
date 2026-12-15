@@ -48,13 +48,17 @@ public enum IslandStatusPresentation {
     }
 
     public static func compactWidth(statusText: String, unreadCount: Int?, language: InterfaceLanguage) -> CGFloat {
+        compactWidth(label: compactLabelText(for: statusText, language: language), unreadCount: unreadCount, language: language)
+    }
+
+    public static func compactWidth(label: String, unreadCount: Int?, language: InterfaceLanguage) -> CGFloat {
         // Match the visible localized status and the control font's monospaced digits.
         // Missing unread text also removes the separator and both adjacent gaps.
         let unreadWidth = unreadText(count: unreadCount, language: language).map {
             measureCompactLabelWidth($0, font: .monospacedDigitSystemFont(ofSize: 11, weight: .semibold))
         }
         return resolvedCompactWidth(
-            statusLabelWidth: measureCompactLabelWidth(compactLabelText(for: statusText, language: language)),
+            statusLabelWidth: measureCompactLabelWidth(label),
             unreadLabelWidth: unreadWidth
         )
     }

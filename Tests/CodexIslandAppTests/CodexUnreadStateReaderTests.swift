@@ -237,7 +237,12 @@ func sideChatsShareParentUnreadBadgeAndAgentMarkedDesktopThreadsAreIgnored() thr
         ('agent', 0, 'vscode', 'subagent', null)
         """)
     try fixture.writeState(ids: ["side", "nested", "agent"])
-    #expect(fixture.reader().readThreadIDs() == ["main"])
+    let reader = fixture.reader()
+    #expect(reader.readThreadIDs() == ["main"])
+    #expect(reader.readState()?.sides == ["side", "nested"])
+    try fixture.writeState(ids: ["main", "nested"])
+    #expect(reader.readThreadIDs() == ["main"])
+    #expect(reader.readState()?.sides == ["nested"])
     try fixture.writeState(ids: ["agent"])
     #expect(fixture.reader().readThreadIDs() == [])
 }

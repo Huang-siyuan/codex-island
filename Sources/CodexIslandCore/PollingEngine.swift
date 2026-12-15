@@ -14,6 +14,7 @@ public struct CompletionNotificationRequest: Sendable, Equatable {
 
 public struct PollingResult: Sendable, Equatable {
     public let snapshot: IslandSnapshot
+    public let unreadSideChatIDs: Set<String>?
     public let unreadCodexThreadIDs: Set<String>?
     public var unreadCodexThreadCount: Int? { unreadCodexThreadIDs?.count }
     public let userInputNotification: CodexLogEvent?
@@ -23,9 +24,11 @@ public struct PollingResult: Sendable, Equatable {
         snapshot: IslandSnapshot,
         completionNotification: CompletionNotificationRequest?,
         userInputNotification: CodexLogEvent? = nil,
-        unreadCodexThreadIDs: Set<String>? = nil
+        unreadCodexThreadIDs: Set<String>? = nil,
+        unreadSideChatIDs: Set<String>? = nil
     ) {
         self.snapshot = snapshot
+        self.unreadSideChatIDs = unreadSideChatIDs
         self.unreadCodexThreadIDs = unreadCodexThreadIDs
         self.userInputNotification = userInputNotification
         self.completionNotification = completionNotification
@@ -59,7 +62,7 @@ public actor PollingEngine {
             coordinator.apply(messagePreviews: result.messagePreviews)
             coordinator.apply(logEvents: result.logEvents)
         }
-        let unreadThreadIDs = unreadStateReader.readThreadIDs()
+        let unread = unreadStateReader.readState()
         do {
             let now = Date()
             for provider in providers {
@@ -109,13 +112,15 @@ public actor PollingEngine {
                 snapshot: snapshot,
                 completionNotification: completionNotification,
                 userInputNotification: coordinator.pendingUserInput,
-                unreadCodexThreadIDs: unreadThreadIDs
+                unreadCodexThreadIDs: unread?.roots,
+                unreadSideChatIDs: unread?.sides
             )
         } catch {
             return PollingResult(
                 snapshot: fallbackSnapshot(errorDescription: error.localizedDescription),
                 completionNotification: nil,
-                unreadCodexThreadIDs: unreadThreadIDs
+                unreadCodexThreadIDs: unread?.roots,
+                unreadSideChatIDs: unread?.sides
             )
         }
     }

@@ -161,7 +161,7 @@ public final class SessionCoordinator {
                     latestToolSummary: latestToolSummary(for: latestLogEvents[key]),
                     updatedAt: listActivityDate(for: snapshot),
                     isPrimary: key == primaryKey,
-                    sideChatCompletions: snapshot.sideChatCompletions,
+                    sideChats: snapshot.sideChats,
                     navigationTarget: snapshot.navigationTarget
                 )
             }
@@ -170,6 +170,7 @@ public final class SessionCoordinator {
         return IslandSnapshot(
             activeProvider: activeProvider,
             primaryThreadID: primary?.threadID,
+            primarySideChats: primary?.sideChats ?? [],
             threadTitle: primary.map(displayTitle(for:)) ?? "No active AI session",
             statusText: statusText(
                 provider: fallbackProvider,
@@ -297,7 +298,7 @@ public final class SessionCoordinator {
     }
 
     private func listActivityDate(for snapshot: ThreadSnapshot) -> Date {
-        max(activityDate(for: snapshot), snapshot.sideChatCompletions.first?.timestamp ?? .distantPast)
+        max(activityDate(for: snapshot), snapshot.sideChats.first?.timestamp ?? .distantPast)
     }
 
     private func activityDate(for snapshot: ThreadSnapshot) -> Date {

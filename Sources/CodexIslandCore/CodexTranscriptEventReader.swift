@@ -31,7 +31,6 @@ final class CodexTranscriptEventReader {
     }
 
     private struct TranscriptState {
-        var lastCompletion: CodexLogEvent?
         var lifecycle: CodexLogEvent?
         var requests: [String: InputRequest] = [:]
 
@@ -42,7 +41,6 @@ final class CodexTranscriptEventReader {
         mutating func apply(_ update: Update) {
             switch update {
             case .lifecycle(let event):
-                if event.kind == .taskCompleted { lastCompletion = event }
                 lifecycle = event
                 requests.removeAll()
             case .request(let id, let request):
@@ -57,6 +55,10 @@ final class CodexTranscriptEventReader {
                     lifecycle = event
                 }
             case .userReply(let event):
+                // Codex also writes inherited side-chat context with role "user".
+                // A message can resume a turn, but cannot start one or reopen a terminal turn.
+                guard !requests.isEmpty || lifecycle?.kind == .responseCreated ||
+                        lifecycle?.kind == .responseInProgress else { return }
                 requests.removeAll()
                 lifecycle = event
             }
@@ -88,11 +90,7 @@ final class CodexTranscriptEventReader {
         try readState(at: url, threadID: threadID).latestEvent
     }
 
-    func latestCompletion(at url: URL, threadID: String, since start: Date) throws -> CodexLogEvent? {
-        try readState(at: url, threadID: threadID, completionSince: start).lastCompletion
-    }
-
-    private func readState(at url: URL, threadID: String, completionSince: Date? = nil) throws -> TranscriptState {
+    private func readState(at url: URL, threadID: String) throws -> TranscriptState {
         let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         let size = (attributes[.size] as? NSNumber)?.uint64Value ?? 0
         let fileNumber = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value
@@ -115,7 +113,7 @@ final class CodexTranscriptEventReader {
         } else {
             // Reconstruct pending requests since the latest task boundary on startup or
             // replacement. Subsequent polls only read appended complete records.
-            (offset, state) = try readLatestRecord(handle: handle, size: size, threadID: threadID, completionSince: completionSince)
+            (offset, state) = try readLatestRecord(handle: handle, size: size, threadID: threadID)
         }
         cursors[url.path] = Cursor(
             fileNumber: fileNumber, size: size, modifiedAt: modifiedAt, offset: offset, state: state
@@ -124,7 +122,7 @@ final class CodexTranscriptEventReader {
     }
 
     private func readLatestRecord(
-        handle: FileHandle, size: UInt64, threadID: String, completionSince: Date?
+        handle: FileHandle, size: UInt64, threadID: String
     ) throws -> (UInt64, TranscriptState) {
         var position = size
         var buffer = Data()
@@ -148,8 +146,7 @@ final class CodexTranscriptEventReader {
                 buffer = Data(buffer[..<newline])
                 if let update = parse(line, threadID: threadID) {
                     updates.append(update)
-                    if case .lifecycle(let event) = update,
-                       completionSince == nil || event.kind == .taskCompleted || event.timestamp < (completionSince ?? .distantPast) {
+                    if case .lifecycle = update {
                         return (lastCompleteOffset, replay(updates))
                     }
                 }

@@ -96,19 +96,30 @@ public final class CodexSessionProvider: SessionProvider {
             )
         }
 
-        var completionsByParent: [String: [SideChatCompletion]] = [:]
+        var sidesByParent: [String: [SideChat]] = [:]
         for side in family {
-            guard let parent = side.mainThreadID, let path = side.rolloutPath,
-                  let completion = try? transcriptReader.latestCompletion(
-                      at: URL(fileURLWithPath: path), threadID: side.threadID, since: monitoringStartedAt
-                  ), completion.timestamp >= monitoringStartedAt else { continue }
-            completionsByParent[parent, default: []].append(
-                SideChatCompletion(id: side.threadID, title: side.title, timestamp: completion.timestamp)
+            guard let parent = side.mainThreadID else { continue }
+            let event: CodexLogEvent?
+            if let path = side.rolloutPath {
+                do {
+                    event = try transcriptReader.latestEvent(at: URL(fileURLWithPath: path), threadID: side.threadID)
+                    // A new side chat can inherit the parent's title before the first prompt.
+                    // Keep monitoring its file so task_started makes it visible immediately.
+                    if event == nil, (side.firstUserMessage ?? "").isEmpty { continue }
+                } catch {
+                    // An unreadable transcript is not evidence of an empty side chat.
+                    event = nil
+                }
+            } else {
+                event = nil
+            }
+            sidesByParent[parent, default: []].append(
+                SideChat(thread: side, event: event, monitoringStartedAt: monitoringStartedAt)
             )
         }
         let trackedThreads = family.filter { $0.mainThreadID == nil }.map { root in
             var thread = root
-            thread.sideChatCompletions = (completionsByParent[root.threadID] ?? []).sorted {
+            thread.sideChats = (sidesByParent[root.threadID] ?? []).sorted {
                 $0.timestamp == $1.timestamp ? $0.id < $1.id : $0.timestamp > $1.timestamp
             }
             return thread
