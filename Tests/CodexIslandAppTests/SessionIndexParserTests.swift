@@ -34,3 +34,23 @@ func sessionIndexReaderBuildsTitleOverrides() throws {
     #expect(overrides["thread-1"] == "真实会话名")
     #expect(overrides["missing-thread"] == nil)
 }
+
+@Test
+func sessionIndexReaderRefreshesNewAndRenamedThreadsDuringPolling() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let reader = SessionIndexReader()
+    let original = #"{"id":"first","thread_name":"原名","updated_at":"2026-04-15T08:00:00Z"}"#
+    try original.write(to: url, atomically: true, encoding: .utf8)
+    let ids: Set<String> = ["first", "second"]
+    #expect(try reader.readTitleOverrides(from: url, threadIDs: ids) == ["first": "原名"])
+
+    let updated = [
+        original,
+        #"{"id":"second","thread_name":"新会话","updated_at":"2026-04-15T09:00:00Z"}"#,
+        #"{"id":"first","thread_name":"新名称","updated_at":"2026-04-15T10:00:00Z"}"#
+    ].joined(separator: "\n")
+    try updated.write(to: url, atomically: true, encoding: .utf8)
+    let titles = try reader.readTitleOverrides(from: url, threadIDs: ids)
+    #expect(titles == ["first": "新名称", "second": "新会话"])
+}
